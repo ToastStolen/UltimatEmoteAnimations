@@ -1,0 +1,1888 @@
+-- Animation Logger, Player & Swapper (You can also import animation)
+-- Just figure it out
+
+local Players = game:GetService("Players")
+local TweenService = game:GetService("TweenService")
+local RunService = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
+local HttpService = game:GetService("HttpService")
+
+local player = Players.LocalPlayer
+
+local gui = Instance.new("ScreenGui")
+gui.Name = "AnimationLogger"
+gui.ResetOnSpawn = false
+gui.Parent = player:WaitForChild("PlayerGui")
+
+local function create(class, props, parent)
+	local obj = Instance.new(class)
+	for k, v in pairs(props) do
+		obj[k] = v
+	end
+	obj.Parent = parent
+	return obj
+end
+
+-- Smooth Drag Function
+local function makeDraggable(frame, dragHandle)
+	dragHandle = dragHandle or frame
+	local dragging = false
+	local dragInput, dragStart, startPos
+
+	dragHandle.InputBegan:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+			dragging = true
+			dragStart = input.Position
+			startPos = frame.Position
+
+			input.Changed:Connect(function()
+				if input.UserInputState == Enum.UserInputState.End then
+					dragging = false
+				end
+			end)
+		end
+	end)
+
+	dragHandle.InputChanged:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch then
+			dragInput = input
+		end
+	end)
+
+	UserInputService.InputChanged:Connect(function(input)
+		if input == dragInput and dragging then
+			local scaleObj = frame:FindFirstChildOfClass("UIScale")
+			local s = scaleObj and scaleObj.Scale or 1
+			local delta = (input.Position - dragStart) / s
+			frame.Position = UDim2.new(
+				startPos.X.Scale,
+				startPos.X.Offset + delta.X,
+				startPos.Y.Scale,
+				startPos.Y.Offset + delta.Y
+			)
+		end
+	end)
+end
+
+-- Colors
+local black = Color3.fromRGB(15, 15, 15)
+local darkSidebar = Color3.fromRGB(22, 22, 22)
+local gray = Color3.fromRGB(35, 35, 35)
+local activeTabColor = Color3.fromRGB(55, 55, 55)
+local white = Color3.fromRGB(240, 240, 240)
+local green = Color3.fromRGB(35, 110, 50)
+local red = Color3.fromRGB(110, 35, 35)
+local deleteRed = Color3.fromRGB(130, 40, 40)
+
+-- Floating button
+local toggle = create("TextButton", {
+	Size = UDim2.fromOffset(38, 38),
+	Position = UDim2.new(0, 20, 0.5, -20),
+	BackgroundColor3 = black,
+	Text = "A",
+	TextColor3 = white,
+	TextSize = 19,
+	Font = Enum.Font.GothamBold,
+	BorderSizePixel = 0,
+	Active = true
+}, gui)
+
+create("UICorner", { CornerRadius = UDim.new(0, 9) }, toggle)
+makeDraggable(toggle)
+
+-- Main menu (centered)
+local MENU_WIDTH = 480
+local MENU_HEIGHT = 320
+
+local menu = create("Frame", {
+	Size = UDim2.fromOffset(MENU_WIDTH, MENU_HEIGHT),
+	Position = UDim2.new(0.5, -MENU_WIDTH / 2, 0.5, -MENU_HEIGHT / 2),
+	BackgroundColor3 = black,
+	BorderSizePixel = 0,
+	Visible = false,
+	ClipsDescendants = true,
+	Active = true
+}, gui)
+
+create("UICorner", { CornerRadius = UDim.new(0, 10) }, menu)
+create("UIScale", { Scale = 1 / 1.64 }, menu) -- menu is 1.64x smaller
+makeDraggable(menu)
+
+-- Top Title Bar
+create("TextLabel", {
+	Size = UDim2.new(1, -40, 0, 35),
+	Position = UDim2.fromOffset(12, 2),
+	BackgroundTransparency = 1,
+	Text = "Animation Logger",
+	TextColor3 = white,
+	TextSize = 15,
+	Font = Enum.Font.GothamBold,
+	TextXAlignment = Enum.TextXAlignment.Left
+}, menu)
+
+local close = create("TextButton", {
+	Size = UDim2.fromOffset(30, 30),
+	Position = UDim2.new(1, -35, 0, 3),
+	BackgroundTransparency = 1,
+	Text = "×",
+	TextColor3 = white,
+	TextSize = 22
+}, menu)
+
+create("Frame", {
+	Size = UDim2.new(1, 0, 0, 1),
+	Position = UDim2.fromOffset(0, 36),
+	BackgroundColor3 = gray,
+	BorderSizePixel = 0
+}, menu)
+
+-- Sidebar
+local sidebar = create("Frame", {
+	Size = UDim2.new(0, 78, 1, -37),
+	Position = UDim2.fromOffset(0, 37),
+	BackgroundColor3 = darkSidebar,
+	BorderSizePixel = 0
+}, menu)
+
+local contentArea = create("Frame", {
+	Size = UDim2.new(1, -78, 1, -37),
+	Position = UDim2.fromOffset(78, 37),
+	BackgroundTransparency = 1
+}, menu)
+
+-- Tab system
+local tabs = {}
+local tabButtons = {}
+local currentTabName = "Main"
+
+local swapListView
+local swapEditView
+local deleteConfirmOverlay
+local slotsScrollFrame
+local otherScrollFrame
+local loaderScrollFrame
+local searchBox
+
+local function updateScrollVisibilities()
+	if swapListView and slotsScrollFrame then
+		local isSwapListVisible = (currentTabName == "Swap") and swapListView.Visible
+		slotsScrollFrame.Visible = isSwapListVisible
+		slotsScrollFrame.ScrollingEnabled = isSwapListVisible
+		slotsScrollFrame.ScrollBarThickness = isSwapListVisible and 5 or 0
+	end
+
+	if otherScrollFrame then
+		local isOtherVisible = (currentTabName == "Other")
+		otherScrollFrame.Visible = isOtherVisible
+		otherScrollFrame.ScrollingEnabled = isOtherVisible
+		otherScrollFrame.ScrollBarThickness = isOtherVisible and 5 or 0
+	end
+
+	if loaderScrollFrame then
+		local isLoaderVisible = (currentTabName == "Loader")
+		loaderScrollFrame.Visible = isLoaderVisible
+		loaderScrollFrame.ScrollingEnabled = isLoaderVisible
+		loaderScrollFrame.ScrollBarThickness = isLoaderVisible and 5 or 0
+	end
+end
+
+local function switchTab(tabName)
+	currentTabName = tabName
+	for name, page in pairs(tabs) do
+		page.Visible = (name == tabName)
+	end
+	for name, btn in pairs(tabButtons) do
+		btn.BackgroundColor3 = (name == tabName) and activeTabColor or darkSidebar
+		btn.TextColor3 = (name == tabName) and white or Color3.fromRGB(160, 160, 160)
+	end
+
+	if deleteConfirmOverlay then
+		deleteConfirmOverlay.Visible = false
+	end
+
+	updateScrollVisibilities()
+end
+
+local function createTab(name, order)
+	local btn = create("TextButton", {
+		Size = UDim2.new(1, -10, 0, 32),
+		Position = UDim2.fromOffset(5, 8 + (order - 1) * 38),
+		BackgroundColor3 = darkSidebar,
+		Text = name,
+		TextColor3 = Color3.fromRGB(160, 160, 160),
+		TextSize = 12,
+		Font = Enum.Font.GothamBold,
+		BorderSizePixel = 0
+	}, sidebar)
+	create("UICorner", { CornerRadius = UDim.new(0, 6) }, btn)
+
+	local page = create("Frame", {
+		Size = UDim2.fromScale(1, 1),
+		BackgroundTransparency = 1,
+		Visible = false
+	}, contentArea)
+
+	tabs[name] = page
+	tabButtons[name] = btn
+
+	btn.MouseButton1Click:Connect(function()
+		switchTab(name)
+	end)
+
+	return page
+end
+
+local mainPage = createTab("Main", 1)
+local swapPage = createTab("Swap", 2)
+local otherPage = createTab("Other", 3)
+local loaderPage = createTab("Loader", 4)
+
+-- ==========================================
+-- MAIN TAB
+-- ==========================================
+local current = create("TextLabel", {
+	Size = UDim2.new(1, -20, 0, 35),
+	Position = UDim2.fromOffset(10, 8),
+	BackgroundColor3 = gray,
+	Text = "Current: None",
+	TextColor3 = white,
+	TextSize = 11,
+	Font = Enum.Font.Gotham,
+	TextTruncate = Enum.TextTruncate.AtEnd
+}, mainPage)
+create("UICorner", { CornerRadius = UDim.new(0, 6) }, current)
+
+local textbox = create("TextBox", {
+	Size = UDim2.new(1, -105, 0, 32),
+	Position = UDim2.fromOffset(10, 51),
+	BackgroundColor3 = gray,
+	Text = "",
+	PlaceholderText = "Animation / Emote ID",
+	PlaceholderColor3 = Color3.fromRGB(150, 150, 150),
+	TextColor3 = white,
+	TextSize = 12,
+	Font = Enum.Font.Gotham,
+	ClearTextOnFocus = false
+}, mainPage)
+create("UICorner", { CornerRadius = UDim.new(0, 6) }, textbox)
+
+local copy = create("TextButton", {
+	Size = UDim2.fromOffset(85, 32),
+	Position = UDim2.new(1, -95, 0, 51),
+	BackgroundColor3 = gray,
+	Text = "Copy/Paste",
+	TextColor3 = white,
+	TextSize = 11,
+	Font = Enum.Font.GothamBold
+}, mainPage)
+create("UICorner", { CornerRadius = UDim.new(0, 6) }, copy)
+
+local play = create("TextButton", {
+	Size = UDim2.new(0.5, -36, 0, 34),
+	Position = UDim2.fromOffset(10, 95),
+	BackgroundColor3 = Color3.fromRGB(35, 85, 45),
+	Text = "Play",
+	TextColor3 = white,
+	TextSize = 13,
+	Font = Enum.Font.GothamBold
+}, mainPage)
+create("UICorner", { CornerRadius = UDim.new(0, 6) }, play)
+
+local stop = create("TextButton", {
+	Size = UDim2.new(0.5, -36, 0, 34),
+	Position = UDim2.new(0.5, -21, 0, 95),
+	BackgroundColor3 = Color3.fromRGB(100, 35, 35),
+	Text = "Stop",
+	TextColor3 = white,
+	TextSize = 13,
+	Font = Enum.Font.GothamBold
+}, mainPage)
+create("UICorner", { CornerRadius = UDim.new(0, 6) }, stop)
+
+local mainKeybindBox = create("TextBox", {
+	Size = UDim2.fromOffset(42, 34),
+	Position = UDim2.new(1, -52, 0, 95),
+	BackgroundColor3 = gray,
+	Text = "",
+	PlaceholderText = "Key",
+	PlaceholderColor3 = Color3.fromRGB(150, 150, 150),
+	TextColor3 = white,
+	TextSize = 11,
+	Font = Enum.Font.GothamBold,
+	ClearTextOnFocus = false
+}, mainPage)
+create("UICorner", { CornerRadius = UDim.new(0, 6) }, mainKeybindBox)
+
+create("TextLabel", {
+	Size = UDim2.fromOffset(60, 28),
+	Position = UDim2.fromOffset(10, 139),
+	BackgroundTransparency = 1,
+	Text = "Speed:",
+	TextColor3 = Color3.fromRGB(185, 185, 185),
+	TextSize = 11,
+	Font = Enum.Font.GothamBold,
+	TextXAlignment = Enum.TextXAlignment.Left
+}, mainPage)
+
+local mainSpeedBox = create("TextBox", {
+	Size = UDim2.new(1, -80, 0, 28),
+	Position = UDim2.fromOffset(70, 139),
+	BackgroundColor3 = gray,
+	Text = "1",
+	PlaceholderText = "Animation speed (default 1)",
+	PlaceholderColor3 = Color3.fromRGB(150, 150, 150),
+	TextColor3 = white,
+	TextSize = 11,
+	Font = Enum.Font.Gotham,
+	ClearTextOnFocus = false
+}, mainPage)
+create("UICorner", { CornerRadius = UDim.new(0, 6) }, mainSpeedBox)
+
+local function parseSpeed(text, fallback)
+	local n = tonumber(text)
+	if n and n >= 0 and n < 1000 then
+		return n
+	end
+	return fallback or 1
+end
+
+mainSpeedBox.FocusLost:Connect(function()
+	if not tonumber(mainSpeedBox.Text) or tonumber(mainSpeedBox.Text) < 0 then
+		mainSpeedBox.Text = "1"
+	end
+end)
+
+local status = create("TextLabel", {
+	Size = UDim2.new(1, -20, 0, 35),
+	Position = UDim2.fromOffset(10, 175),
+	BackgroundTransparency = 1,
+	Text = "Status: Idle",
+	TextColor3 = Color3.fromRGB(170, 170, 170),
+	TextSize = 11,
+	Font = Enum.Font.Gotham,
+	TextXAlignment = Enum.TextXAlignment.Left
+}, mainPage)
+
+mainKeybindBox:GetPropertyChangedSignal("Text"):Connect(function()
+	local clean = mainKeybindBox.Text:gsub("%s+", ""):upper()
+	if #clean > 1 then
+		clean = clean:sub(1, 1)
+	end
+	if mainKeybindBox.Text ~= clean then
+		mainKeybindBox.Text = clean
+	end
+end)
+
+-- ==========================================
+-- SWAP TAB
+-- ==========================================
+swapListView = create("Frame", {
+	Size = UDim2.fromScale(1, 1),
+	BackgroundTransparency = 1,
+	Visible = true
+}, swapPage)
+
+swapEditView = create("Frame", {
+	Size = UDim2.fromScale(1, 1),
+	BackgroundTransparency = 1,
+	Visible = false
+}, swapPage)
+
+local swapTopBar = create("Frame", {
+	Size = UDim2.new(1, -16, 0, 28),
+	Position = UDim2.fromOffset(8, 6),
+	BackgroundTransparency = 1
+}, swapListView)
+
+create("TextLabel", {
+	Size = UDim2.new(1, -36, 1, 0),
+	BackgroundTransparency = 1,
+	Text = "Saved Swap Slots",
+	TextColor3 = Color3.fromRGB(185, 185, 185),
+	TextSize = 11,
+	Font = Enum.Font.GothamBold,
+	TextXAlignment = Enum.TextXAlignment.Left
+}, swapTopBar)
+
+local addSlotBtn = create("TextButton", {
+	Size = UDim2.fromOffset(28, 26),
+	Position = UDim2.new(1, -28, 0, 1),
+	BackgroundColor3 = green,
+	Text = "+",
+	TextColor3 = white,
+	TextSize = 16,
+	Font = Enum.Font.GothamBold
+}, swapTopBar)
+create("UICorner", { CornerRadius = UDim.new(0, 6) }, addSlotBtn)
+
+slotsScrollFrame = create("ScrollingFrame", {
+	Size = UDim2.new(1, -12, 1, -42),
+	Position = UDim2.fromOffset(6, 38),
+	BackgroundTransparency = 1,
+	BorderSizePixel = 0,
+	ScrollBarThickness = 5,
+	ScrollBarImageColor3 = Color3.fromRGB(90, 90, 90),
+	CanvasSize = UDim2.new(0, 0, 0, 0),
+	AutomaticCanvasSize = Enum.AutomaticSize.Y,
+	Visible = false
+}, swapListView)
+
+create("UIListLayout", {
+	Padding = UDim.new(0, 6),
+	SortOrder = Enum.SortOrder.LayoutOrder
+}, slotsScrollFrame)
+
+create("UIPadding", {
+	PaddingLeft = UDim.new(0, 4),
+	PaddingRight = UDim.new(0, 8),
+	PaddingBottom = UDim.new(0, 6)
+}, slotsScrollFrame)
+
+deleteConfirmOverlay = create("Frame", {
+	Size = UDim2.fromScale(1, 1),
+	BackgroundColor3 = Color3.fromRGB(12, 12, 12),
+	BackgroundTransparency = 0.15,
+	Visible = false,
+	ZIndex = 10,
+	Active = true
+}, swapPage)
+
+local deleteBox = create("Frame", {
+	Size = UDim2.new(1, -28, 0, 110),
+	Position = UDim2.new(0, 14, 0.5, -55),
+	BackgroundColor3 = Color3.fromRGB(28, 28, 28),
+	BorderSizePixel = 0,
+	ZIndex = 11
+}, deleteConfirmOverlay)
+create("UICorner", { CornerRadius = UDim.new(0, 8) }, deleteBox)
+create("UIStroke", { Color = Color3.fromRGB(60, 60, 60), Thickness = 1 }, deleteBox)
+
+local deletePromptText = create("TextLabel", {
+	Size = UDim2.new(1, -20, 0, 52),
+	Position = UDim2.fromOffset(10, 8),
+	BackgroundTransparency = 1,
+	Text = "Are you going to delete 'Save Slot 1'?",
+	TextColor3 = white,
+	TextSize = 12,
+	Font = Enum.Font.GothamBold,
+	TextWrapped = true,
+	ZIndex = 12
+}, deleteBox)
+
+local confirmDeleteBtn = create("TextButton", {
+	Size = UDim2.new(0.5, -15, 0, 32),
+	Position = UDim2.fromOffset(10, 68),
+	BackgroundColor3 = deleteRed,
+	Text = "Delete",
+	TextColor3 = white,
+	TextSize = 12,
+	Font = Enum.Font.GothamBold,
+	ZIndex = 12
+}, deleteBox)
+create("UICorner", { CornerRadius = UDim.new(0, 6) }, confirmDeleteBtn)
+
+local cancelDeleteBtn = create("TextButton", {
+	Size = UDim2.new(0.5, -15, 0, 32),
+	Position = UDim2.new(0.5, 5, 0, 68),
+	BackgroundColor3 = gray,
+	Text = "Cancel",
+	TextColor3 = white,
+	TextSize = 12,
+	Font = Enum.Font.GothamBold,
+	ZIndex = 12
+}, deleteBox)
+create("UICorner", { CornerRadius = UDim.new(0, 6) }, cancelDeleteBtn)
+
+local swapSlots = {}
+local editingSlotData = nil
+local pendingDeleteSlotData = nil
+local slotRowMap = {}
+
+-- Editor with presets
+local editScroll = create("ScrollingFrame", {
+	Size = UDim2.fromScale(1, 1),
+	BackgroundTransparency = 1,
+	BorderSizePixel = 0,
+	ScrollBarThickness = 4,
+	ScrollBarImageColor3 = Color3.fromRGB(90, 90, 90),
+	CanvasSize = UDim2.new(0, 0, 0, 0),
+	AutomaticCanvasSize = Enum.AutomaticSize.Y
+}, swapEditView)
+
+local editCurrentTrack = create("TextLabel", {
+	Size = UDim2.new(1, -20, 0, 28),
+	Position = UDim2.fromOffset(10, 8),
+	BackgroundColor3 = gray,
+	Text = "Current: None",
+	TextColor3 = white,
+	TextSize = 11,
+	Font = Enum.Font.Gotham,
+	TextTruncate = Enum.TextTruncate.AtEnd
+}, editScroll)
+create("UICorner", { CornerRadius = UDim.new(0, 6) }, editCurrentTrack)
+
+local editBox1 = create("TextBox", {
+	Size = UDim2.new(1, -105, 0, 30),
+	Position = UDim2.fromOffset(10, 44),
+	BackgroundColor3 = gray,
+	Text = "",
+	PlaceholderText = "If emote ID is played... (or State:...)",
+	PlaceholderColor3 = Color3.fromRGB(150, 150, 150),
+	TextColor3 = white,
+	TextSize = 11,
+	Font = Enum.Font.Gotham,
+	ClearTextOnFocus = false
+}, editScroll)
+create("UICorner", { CornerRadius = UDim.new(0, 6) }, editBox1)
+
+local copyToTxt1 = create("TextButton", {
+	Size = UDim2.fromOffset(85, 30),
+	Position = UDim2.new(1, -95, 0, 44),
+	BackgroundColor3 = gray,
+	Text = "Copy/Paste",
+	TextColor3 = white,
+	TextSize = 11,
+	Font = Enum.Font.GothamBold
+}, editScroll)
+create("UICorner", { CornerRadius = UDim.new(0, 6) }, copyToTxt1)
+
+local editBox2 = create("TextBox", {
+	Size = UDim2.new(1, -105, 0, 30),
+	Position = UDim2.fromOffset(10, 82),
+	BackgroundColor3 = gray,
+	Text = "",
+	PlaceholderText = "Run emote ID...",
+	PlaceholderColor3 = Color3.fromRGB(150, 150, 150),
+	TextColor3 = white,
+	TextSize = 11,
+	Font = Enum.Font.Gotham,
+	ClearTextOnFocus = false
+}, editScroll)
+create("UICorner", { CornerRadius = UDim.new(0, 6) }, editBox2)
+
+local copyToTxt2 = create("TextButton", {
+	Size = UDim2.fromOffset(85, 30),
+	Position = UDim2.new(1, -95, 0, 82),
+	BackgroundColor3 = gray,
+	Text = "Copy/Paste",
+	TextColor3 = white,
+	TextSize = 11,
+	Font = Enum.Font.GothamBold
+}, editScroll)
+create("UICorner", { CornerRadius = UDim.new(0, 6) }, copyToTxt2)
+
+create("TextLabel", {
+	Size = UDim2.fromOffset(60, 30),
+	Position = UDim2.fromOffset(10, 120),
+	BackgroundTransparency = 1,
+	Text = "Speed:",
+	TextColor3 = Color3.fromRGB(185, 185, 185),
+	TextSize = 11,
+	Font = Enum.Font.GothamBold,
+	TextXAlignment = Enum.TextXAlignment.Left
+}, editScroll)
+
+local editSpeedBox = create("TextBox", {
+	Size = UDim2.new(1, -80, 0, 30),
+	Position = UDim2.fromOffset(70, 120),
+	BackgroundColor3 = gray,
+	Text = "1",
+	PlaceholderText = "Animation speed (default 1)",
+	PlaceholderColor3 = Color3.fromRGB(150, 150, 150),
+	TextColor3 = white,
+	TextSize = 11,
+	Font = Enum.Font.Gotham,
+	ClearTextOnFocus = false
+}, editScroll)
+create("UICorner", { CornerRadius = UDim.new(0, 6) }, editSpeedBox)
+
+local presetLabel = create("TextLabel", {
+	Size = UDim2.new(1, -20, 0, 20),
+	Position = UDim2.fromOffset(10, 160),
+	BackgroundTransparency = 1,
+	Text = "Presets (State conditions):",
+	TextColor3 = Color3.fromRGB(185, 185, 185),
+	TextSize = 11,
+	Font = Enum.Font.GothamBold,
+	TextXAlignment = Enum.TextXAlignment.Left
+}, editScroll)
+
+local presetFrame = create("Frame", {
+	Size = UDim2.new(1, -20, 0, 70),
+	Position = UDim2.fromOffset(10, 182),
+	BackgroundTransparency = 1
+}, editScroll)
+
+local presets = {
+	{name = "Idle", state = "State:Idle"},
+	{name = "Walk", state = "State:Walk"},
+	{name = "Jump", state = "State:Jump"},
+	{name = "Climb", state = "State:Climb"},
+	{name = "Fall", state = "State:Fall"},
+	{name = "Swim", state = "State:Swim"}
+}
+
+for i, preset in ipairs(presets) do
+	local col = (i - 1) % 3
+	local row = math.floor((i - 1) / 3)
+	local btn = create("TextButton", {
+		Size = UDim2.new(1/3, -6, 0, 28),
+		Position = UDim2.new(col/3, 2, 0, row * 34),
+		BackgroundColor3 = gray,
+		Text = preset.name,
+		TextColor3 = white,
+		TextSize = 10,
+		Font = Enum.Font.GothamBold
+	}, presetFrame)
+	create("UICorner", { CornerRadius = UDim.new(0, 5) }, btn)
+
+	btn.MouseButton1Click:Connect(function()
+		editBox1.Text = preset.state
+		if editingSlotData then
+			editingSlotData.triggerId = preset.state
+		end
+	end)
+end
+
+local backBtn = create("TextButton", {
+	Size = UDim2.new(1, -20, 0, 32),
+	Position = UDim2.fromOffset(10, 260),
+	BackgroundColor3 = Color3.fromRGB(50, 50, 50),
+	Text = "← Back to Slots",
+	TextColor3 = white,
+	TextSize = 12,
+	Font = Enum.Font.GothamBold
+}, editScroll)
+create("UICorner", { CornerRadius = UDim.new(0, 6) }, backBtn)
+
+editBox1:GetPropertyChangedSignal("Text"):Connect(function()
+	if editingSlotData then
+		editingSlotData.triggerId = editBox1.Text:match("^%s*(.-)%s*$") or ""
+	end
+end)
+
+editBox2:GetPropertyChangedSignal("Text"):Connect(function()
+	if editingSlotData then
+		local id = editBox2.Text:match("%d+") or ""
+		editingSlotData.playId = id
+	end
+end)
+
+editSpeedBox:GetPropertyChangedSignal("Text"):Connect(function()
+	if editingSlotData then
+		local n = tonumber(editSpeedBox.Text)
+		if n and n >= 0 and n < 1000 then
+			editingSlotData.speed = n
+		end
+	end
+end)
+
+editSpeedBox.FocusLost:Connect(function()
+	local n = tonumber(editSpeedBox.Text)
+	if not n or n < 0 then
+		editSpeedBox.Text = "1"
+		if editingSlotData then
+			editingSlotData.speed = 1
+		end
+	end
+end)
+
+backBtn.MouseButton1Click:Connect(function()
+	swapEditView.Visible = false
+	swapListView.Visible = true
+	updateScrollVisibilities()
+end)
+
+local function setSlotEnabled(slotData, state)
+	slotData.enabled = state
+	local ui = slotRowMap[slotData]
+	if ui and ui.toggleBtn then
+		ui.toggleBtn.BackgroundColor3 = state and green or red
+		ui.toggleBtn.Text = state and "ON" or "OFF"
+	end
+end
+
+local function createSlotRowUI(slotData)
+	local rowFrame = create("Frame", {
+		Size = UDim2.new(1, 0, 0, 36),
+		BackgroundTransparency = 1
+	}, slotsScrollFrame)
+
+	local slotBtn = create("TextButton", {
+		Size = UDim2.new(1, -172, 1, 0),
+		BackgroundColor3 = gray,
+		Text = "  " .. slotData.name,
+		TextColor3 = white,
+		TextSize = 11,
+		Font = Enum.Font.GothamBold,
+		TextXAlignment = Enum.TextXAlignment.Left,
+		TextTruncate = Enum.TextTruncate.AtEnd
+	}, rowFrame)
+	create("UICorner", { CornerRadius = UDim.new(0, 6) }, slotBtn)
+
+	local renameBox = create("TextBox", {
+		Size = UDim2.new(1, -172, 1, 0),
+		BackgroundColor3 = Color3.fromRGB(55, 55, 55),
+		Text = slotData.name,
+		TextColor3 = white,
+		TextSize = 11,
+		Font = Enum.Font.GothamBold,
+		Visible = false,
+		ClearTextOnFocus = false
+	}, rowFrame)
+	create("UICorner", { CornerRadius = UDim.new(0, 6) }, renameBox)
+
+	local toggleBtn = create("TextButton", {
+		Size = UDim2.fromOffset(38, 36),
+		Position = UDim2.new(1, -168, 0, 0),
+		BackgroundColor3 = slotData.enabled and green or red,
+		Text = slotData.enabled and "ON" or "OFF",
+		TextColor3 = white,
+		TextSize = 10,
+		Font = Enum.Font.GothamBold
+	}, rowFrame)
+	create("UICorner", { CornerRadius = UDim.new(0, 6) }, toggleBtn)
+
+	local renameBtn = create("TextButton", {
+		Size = UDim2.fromOffset(46, 36),
+		Position = UDim2.new(1, -126, 0, 0),
+		BackgroundColor3 = gray,
+		Text = "Rename",
+		TextColor3 = white,
+		TextSize = 10,
+		Font = Enum.Font.GothamBold
+	}, rowFrame)
+	create("UICorner", { CornerRadius = UDim.new(0, 6) }, renameBtn)
+
+	local keybindBox = create("TextBox", {
+		Size = UDim2.fromOffset(32, 36),
+		Position = UDim2.new(1, -76, 0, 0),
+		BackgroundColor3 = gray,
+		Text = slotData.keybind or "",
+		PlaceholderText = "Key",
+		PlaceholderColor3 = Color3.fromRGB(150, 150, 150),
+		TextColor3 = white,
+		TextSize = 10,
+		Font = Enum.Font.GothamBold,
+		ClearTextOnFocus = false
+	}, rowFrame)
+	create("UICorner", { CornerRadius = UDim.new(0, 6) }, keybindBox)
+
+	local deleteBtn = create("TextButton", {
+		Size = UDim2.fromOffset(40, 36),
+		Position = UDim2.new(1, -40, 0, 0),
+		BackgroundColor3 = deleteRed,
+		Text = "Delete",
+		TextColor3 = white,
+		TextSize = 10,
+		Font = Enum.Font.GothamBold
+	}, rowFrame)
+	create("UICorner", { CornerRadius = UDim.new(0, 6) }, deleteBtn)
+
+	slotRowMap[slotData] = {
+		rowFrame = rowFrame,
+		slotBtn = slotBtn,
+		toggleBtn = toggleBtn,
+		keybindBox = keybindBox
+	}
+
+	keybindBox:GetPropertyChangedSignal("Text"):Connect(function()
+		local clean = keybindBox.Text:gsub("%s+", ""):upper()
+		if #clean > 1 then
+			clean = clean:sub(1, 1)
+		end
+		if keybindBox.Text ~= clean then
+			keybindBox.Text = clean
+		end
+		slotData.keybind = clean
+	end)
+
+	slotBtn.MouseButton1Click:Connect(function()
+		editingSlotData = slotData
+		editBox1.Text = slotData.triggerId
+		editBox2.Text = slotData.playId
+		editSpeedBox.Text = tostring(slotData.speed or 1)
+		swapListView.Visible = false
+		swapEditView.Visible = true
+		updateScrollVisibilities()
+	end)
+
+	toggleBtn.MouseButton1Click:Connect(function()
+		setSlotEnabled(slotData, not slotData.enabled)
+	end)
+
+	renameBtn.MouseButton1Click:Connect(function()
+		slotBtn.Visible = false
+		renameBox.Text = slotData.name
+		renameBox.Visible = true
+		renameBox:CaptureFocus()
+	end)
+
+	renameBox.FocusLost:Connect(function()
+		local newName = renameBox.Text:match("^%s*(.-)%s*$")
+		if newName and newName ~= "" then
+			slotData.name = newName
+		end
+		slotBtn.Text = "  " .. slotData.name
+		renameBox.Visible = false
+		slotBtn.Visible = true
+	end)
+
+	deleteBtn.MouseButton1Click:Connect(function()
+		pendingDeleteSlotData = slotData
+		deletePromptText.Text = "Are you going to delete '" .. slotData.name .. "'?"
+		deleteConfirmOverlay.Visible = true
+	end)
+end
+
+local function rebuildSlotsUI()
+	for _, ui in pairs(slotRowMap) do
+		if ui.rowFrame then
+			ui.rowFrame:Destroy()
+		end
+	end
+	slotRowMap = {}
+	for _, slotData in ipairs(swapSlots) do
+		createSlotRowUI(slotData)
+	end
+end
+
+addSlotBtn.MouseButton1Click:Connect(function()
+	local nextNum = #swapSlots + 1
+	local newSlot = {
+		name = "Save Slot " .. nextNum,
+		triggerId = "",
+		playId = "",
+		enabled = false,
+		keybind = "",
+		speed = 1
+	}
+	table.insert(swapSlots, newSlot)
+	createSlotRowUI(newSlot)
+end)
+
+confirmDeleteBtn.MouseButton1Click:Connect(function()
+	if pendingDeleteSlotData then
+		local ui = slotRowMap[pendingDeleteSlotData]
+		if ui and ui.rowFrame then
+			ui.rowFrame:Destroy()
+		end
+		slotRowMap[pendingDeleteSlotData] = nil
+
+		for idx, item in ipairs(swapSlots) do
+			if item == pendingDeleteSlotData then
+				table.remove(swapSlots, idx)
+				break
+			end
+		end
+
+		if editingSlotData == pendingDeleteSlotData then
+			editingSlotData = nil
+		end
+		pendingDeleteSlotData = nil
+	end
+	deleteConfirmOverlay.Visible = false
+end)
+
+cancelDeleteBtn.MouseButton1Click:Connect(function()
+	pendingDeleteSlotData = nil
+	deleteConfirmOverlay.Visible = false
+end)
+
+-- ==========================================
+-- OTHER TAB (safe player-only scanner)
+-- ==========================================
+local otherTopBar = create("Frame", {
+	Size = UDim2.new(1, -16, 0, 56),
+	Position = UDim2.fromOffset(8, 6),
+	BackgroundTransparency = 1
+}, otherPage)
+
+local detectedCountLabel = create("TextLabel", {
+	Size = UDim2.new(1, -70, 0, 22),
+	BackgroundTransparency = 1,
+	Text = "Player Animations (0)",
+	TextColor3 = Color3.fromRGB(185, 185, 185),
+	TextSize = 11,
+	Font = Enum.Font.GothamBold,
+	TextXAlignment = Enum.TextXAlignment.Left
+}, otherTopBar)
+
+local refreshAnimsBtn = create("TextButton", {
+	Size = UDim2.fromOffset(62, 22),
+	Position = UDim2.new(1, -62, 0, 0),
+	BackgroundColor3 = gray,
+	Text = "Refresh",
+	TextColor3 = white,
+	TextSize = 11,
+	Font = Enum.Font.GothamBold
+}, otherTopBar)
+create("UICorner", { CornerRadius = UDim.new(0, 6) }, refreshAnimsBtn)
+
+searchBox = create("TextBox", {
+	Size = UDim2.new(1, 0, 0, 26),
+	Position = UDim2.fromOffset(0, 28),
+	BackgroundColor3 = gray,
+	Text = "",
+	PlaceholderText = "Search username or displayname...",
+	PlaceholderColor3 = Color3.fromRGB(150, 150, 150),
+	TextColor3 = white,
+	TextSize = 11,
+	Font = Enum.Font.Gotham,
+	ClearTextOnFocus = false
+}, otherTopBar)
+create("UICorner", { CornerRadius = UDim.new(0, 6) }, searchBox)
+
+otherScrollFrame = create("ScrollingFrame", {
+	Size = UDim2.new(1, -12, 1, -70),
+	Position = UDim2.fromOffset(6, 66),
+	BackgroundTransparency = 1,
+	BorderSizePixel = 0,
+	ScrollBarThickness = 5,
+	ScrollBarImageColor3 = Color3.fromRGB(90, 90, 90),
+	CanvasSize = UDim2.new(0, 0, 0, 0),
+	AutomaticCanvasSize = Enum.AutomaticSize.Y,
+	Visible = false
+}, otherPage)
+
+create("UIListLayout", {
+	Padding = UDim.new(0, 5),
+	SortOrder = Enum.SortOrder.LayoutOrder
+}, otherScrollFrame)
+
+create("UIPadding", {
+	PaddingLeft = UDim.new(0, 4),
+	PaddingRight = UDim.new(0, 8),
+	PaddingBottom = UDim.new(0, 6)
+}, otherScrollFrame)
+
+local detectedAnims = {}
+
+local function matchesSearch(plr, query)
+	if query == "" then return true end
+	query = query:lower()
+	local user = plr.Name:lower()
+	local disp = (plr.DisplayName or ""):lower()
+	return user:find(query, 1, true) or disp:find(query, 1, true)
+end
+
+local function rebuildOtherList()
+	local query = searchBox.Text:match("^%s*(.-)%s*$") or ""
+
+	for _, child in ipairs(otherScrollFrame:GetChildren()) do
+		if child:IsA("Frame") then
+			child:Destroy()
+		end
+	end
+
+	local filtered = {}
+	for _, entry in ipairs(detectedAnims) do
+		if entry.player and matchesSearch(entry.player, query) then
+			table.insert(filtered, entry)
+		end
+	end
+
+	table.sort(filtered, function(a, b)
+		local nameA = (a.player.Name or ""):lower()
+		local nameB = (b.player.Name or ""):lower()
+		if nameA == nameB then
+			return (a.id or "") < (b.id or "")
+		end
+		return nameA < nameB
+	end)
+
+	detectedCountLabel.Text = "Player Animations (" .. #filtered .. ")"
+
+	for _, entry in ipairs(filtered) do
+		local plr = entry.player
+		local row = create("Frame", {
+			Size = UDim2.new(1, 0, 0, 48),
+			BackgroundColor3 = gray,
+			BorderSizePixel = 0
+		}, otherScrollFrame)
+		create("UICorner", { CornerRadius = UDim.new(0, 6) }, row)
+
+		create("TextLabel", {
+			Size = UDim2.new(1, -60, 0, 16),
+			Position = UDim2.fromOffset(8, 4),
+			BackgroundTransparency = 1,
+			Text = "User: " .. plr.Name,
+			TextColor3 = white,
+			TextSize = 10,
+			Font = Enum.Font.GothamBold,
+			TextXAlignment = Enum.TextXAlignment.Left,
+			TextTruncate = Enum.TextTruncate.AtEnd
+		}, row)
+
+		create("TextLabel", {
+			Size = UDim2.new(1, -60, 0, 16),
+			Position = UDim2.fromOffset(8, 20),
+			BackgroundTransparency = 1,
+			Text = "Display: " .. (plr.DisplayName or "N/A"),
+			TextColor3 = Color3.fromRGB(200, 200, 200),
+			TextSize = 10,
+			Font = Enum.Font.Gotham,
+			TextXAlignment = Enum.TextXAlignment.Left,
+			TextTruncate = Enum.TextTruncate.AtEnd
+		}, row)
+
+		create("TextLabel", {
+			Size = UDim2.new(1, -60, 0, 14),
+			Position = UDim2.fromOffset(8, 36),
+			BackgroundTransparency = 1,
+			Text = (entry.animName or "Anim") .. " (" .. entry.id .. ")",
+			TextColor3 = Color3.fromRGB(180, 180, 180),
+			TextSize = 9,
+			Font = Enum.Font.Gotham,
+			TextXAlignment = Enum.TextXAlignment.Left,
+			TextTruncate = Enum.TextTruncate.AtEnd
+		}, row)
+
+		local copyToMainBtn = create("TextButton", {
+			Size = UDim2.fromOffset(50, 28),
+			Position = UDim2.new(1, -54, 0.5, -14),
+			BackgroundColor3 = activeTabColor,
+			Text = "Copy",
+			TextColor3 = white,
+			TextSize = 10,
+			Font = Enum.Font.GothamBold
+		}, row)
+		create("UICorner", { CornerRadius = UDim.new(0, 5) }, copyToMainBtn)
+
+		copyToMainBtn.MouseButton1Click:Connect(function()
+			textbox.Text = entry.id
+			status.Text = "Status: Copied " .. entry.id .. " to Main"
+			copyToMainBtn.Text = "Copied!"
+			copyToMainBtn.BackgroundColor3 = green
+			task.delay(0.8, function()
+				if copyToMainBtn and copyToMainBtn.Parent then
+					copyToMainBtn.Text = "Copy"
+					copyToMainBtn.BackgroundColor3 = activeTabColor
+				end
+			end)
+		end)
+	end
+end
+
+local function scanPlayerAnimations()
+	detectedAnims = {}
+
+	for _, plr in ipairs(Players:GetPlayers()) do
+		local char = plr.Character
+		if char then
+			for _, desc in ipairs(char:GetDescendants()) do
+				if desc:IsA("Animation") then
+					local ok, animId = pcall(function() return desc.AnimationId end)
+					if ok and type(animId) == "string" then
+						local id = animId:match("%d+")
+						if id then
+							local already = false
+							for _, e in ipairs(detectedAnims) do
+								if e.player == plr and e.id == id then
+									already = true
+									break
+								end
+							end
+							if not already then
+								table.insert(detectedAnims, {
+									player = plr,
+									id = id,
+									animName = desc.Name ~= "" and desc.Name or "Animation"
+								})
+							end
+						end
+					end
+				end
+			end
+		end
+	end
+
+	rebuildOtherList()
+end
+
+refreshAnimsBtn.MouseButton1Click:Connect(scanPlayerAnimations)
+searchBox:GetPropertyChangedSignal("Text"):Connect(rebuildOtherList)
+
+-- Initial scan + rescan on character spawn (debounced)
+task.spawn(function()
+	task.wait(2)
+	scanPlayerAnimations()
+end)
+
+local scanDebounce = false
+local function requestScan()
+	if scanDebounce then return end
+	scanDebounce = true
+	task.delay(1.5, function()
+		scanPlayerAnimations()
+		scanDebounce = false
+	end)
+end
+
+Players.PlayerAdded:Connect(function(plr)
+	plr.CharacterAdded:Connect(requestScan)
+end)
+
+for _, plr in ipairs(Players:GetPlayers()) do
+	plr.CharacterAdded:Connect(requestScan)
+end
+
+switchTab("Main")
+
+-- ==========================================
+-- PERSISTENCE (safe - only works in executors)
+-- ==========================================
+local SAVE_FILE = "AnimationLogger_Save.json"
+local hasFileFunctions = (type(writefile) == "function" and type(readfile) == "function" and type(isfile) == "function")
+
+local function saveData()
+	if not hasFileFunctions then return end
+	local data = {
+		mainId = textbox.Text,
+		mainKey = mainKeybindBox.Text,
+		mainSpeed = mainSpeedBox.Text,
+		slots = swapSlots
+	}
+	local ok, encoded = pcall(HttpService.JSONEncode, HttpService, data)
+	if ok then
+		pcall(writefile, SAVE_FILE, encoded)
+	end
+end
+
+local function loadData()
+	if hasFileFunctions and isfile(SAVE_FILE) then
+		local ok, content = pcall(readfile, SAVE_FILE)
+		if ok and content then
+			local success, data = pcall(HttpService.JSONDecode, HttpService, content)
+			if success and type(data) == "table" then
+				textbox.Text = data.mainId or ""
+				mainKeybindBox.Text = data.mainKey or ""
+				mainSpeedBox.Text = tostring(data.mainSpeed or "1")
+				if type(data.slots) == "table" then
+					swapSlots = data.slots
+				end
+			end
+		end
+	end
+
+	if #swapSlots == 0 then
+		for i = 1, 4 do
+			table.insert(swapSlots, {
+				name = "Save Slot " .. i,
+				triggerId = "",
+				playId = "",
+				enabled = false,
+				keybind = "",
+				speed = 1
+			})
+		end
+	end
+	rebuildSlotsUI()
+end
+
+loadData()
+
+textbox:GetPropertyChangedSignal("Text"):Connect(saveData)
+mainKeybindBox:GetPropertyChangedSignal("Text"):Connect(saveData)
+mainSpeedBox:GetPropertyChangedSignal("Text"):Connect(saveData)
+
+pcall(function()
+	game:BindToClose(saveData)
+	player.OnTeleport:Connect(saveData)
+end)
+
+task.spawn(function()
+	while true do
+		task.wait(20)
+		saveData()
+	end
+end)
+
+-- ==========================================
+-- MENU ANIMATIONS
+-- ==========================================
+local opened = false
+
+local function toggleMenu()
+	opened = not opened
+	if opened then
+		menu.Visible = true
+		updateScrollVisibilities()
+		menu.Size = UDim2.fromOffset(MENU_WIDTH, 0)
+		TweenService:Create(
+			menu,
+			TweenInfo.new(0.25, Enum.EasingStyle.Back, Enum.EasingDirection.Out),
+			{ Size = UDim2.fromOffset(MENU_WIDTH, MENU_HEIGHT) }
+		):Play()
+	else
+		local tween = TweenService:Create(
+			menu,
+			TweenInfo.new(0.2, Enum.EasingStyle.Quad, Enum.EasingDirection.In),
+			{ Size = UDim2.fromOffset(MENU_WIDTH, 0) }
+		)
+		tween:Play()
+		tween.Completed:Once(function()
+			if not opened then
+				menu.Visible = false
+			end
+		end)
+	end
+end
+
+toggle.MouseButton1Click:Connect(toggleMenu)
+close.MouseButton1Click:Connect(toggleMenu)
+
+-- ==========================================
+-- ANIMATION LOGIC
+-- ==========================================
+local animator
+local humanoid
+local defaultAnimIds = {}
+
+local function cacheDefaultAnimations(char)
+	table.clear(defaultAnimIds)
+	local animateScript = char:FindFirstChild("Animate")
+	if not animateScript then return end
+
+	for _, desc in ipairs(animateScript:GetDescendants()) do
+		if desc:IsA("Animation") then
+			local id = desc.AnimationId:match("%d+")
+			if id then
+				defaultAnimIds[id] = true
+			end
+		end
+	end
+end
+
+local function setupCharacter(char)
+	humanoid = char:WaitForChild("Humanoid")
+	animator = humanoid:WaitForChild("Animator")
+	task.wait(0.2)
+	cacheDefaultAnimations(char)
+end
+
+if player.Character then
+	setupCharacter(player.Character)
+end
+
+player.CharacterAdded:Connect(setupCharacter)
+
+local function getAnimationId(track)
+	if track and track.Animation then
+		return track.Animation.AnimationId:match("%d+")
+	end
+	return nil
+end
+
+local ignoredNames = {
+	Animation1 = true,
+	Animation2 = true,
+	WalkAnim = true,
+	RunAnim = true,
+	JumpAnim = true,
+	FallAnim = true,
+	ClimbAnim = true,
+	Swim = true,
+	SwimIdle = true,
+	ToolNoneAnim = true
+}
+
+local activeSwapTrack = nil
+local activeSwapAnimation = nil
+local activeSwapTriggerTrack = nil
+local activeSwapPlayId = nil
+local swappedAnimCache = {}
+
+local function stopSwapTrack(fadeTime)
+	fadeTime = fadeTime or 0.2
+	if activeSwapTrack then
+		activeSwapTrack:Stop(fadeTime)
+		activeSwapTrack = nil
+	end
+	activeSwapAnimation = nil
+	activeSwapPlayId = nil
+
+	if activeSwapTriggerTrack then
+		if activeSwapTriggerTrack.IsPlaying then
+			activeSwapTriggerTrack:AdjustWeight(1, fadeTime)
+		end
+		activeSwapTriggerTrack = nil
+	end
+end
+
+local function getOrLoadSwapTrack(animId)
+	if not animator then return nil end
+
+	-- AnimationTracks have no usable Parent, so validate the cache by the animator that loaded them
+	local cached = swappedAnimCache[animId]
+	if cached and cached.track and cached.animator == animator then
+		return cached.track, cached.anim
+	end
+
+	local anim = Instance.new("Animation")
+	anim.AnimationId = "rbxassetid://" .. animId
+
+	local success, track = pcall(function()
+		return animator:LoadAnimation(anim)
+	end)
+
+	if success and track then
+		track.Priority = Enum.AnimationPriority.Action4
+		track.Looped = true
+		swappedAnimCache[animId] = { track = track, anim = anim, animator = animator }
+		return track, anim
+	else
+		anim:Destroy()
+		return nil
+	end
+end
+
+local function getCurrentEmote()
+	if not animator then return nil end
+
+	local tracks = animator:GetPlayingAnimationTracks()
+	local bestTrack = nil
+	local bestPriority = -1
+
+	for i = #tracks, 1, -1 do
+		local track = tracks[i]
+		if track ~= activeSwapTrack then
+			local id = getAnimationId(track)
+			local isTrigger = (track == activeSwapTriggerTrack)
+
+			if id and track.IsPlaying and (track.WeightCurrent > 0.05 or isTrigger) then
+				local isDefaultId = defaultAnimIds[id]
+				local isDefaultName = ignoredNames[track.Name] or (track.Animation and ignoredNames[track.Animation.Name])
+
+				if not isDefaultId and not isDefaultName then
+					local priority = track.Priority.Value
+					if priority > bestPriority then
+						bestPriority = priority
+						bestTrack = track
+					end
+				end
+			end
+		end
+	end
+
+	return bestTrack
+end
+
+local function updateLogger()
+	local track = getCurrentEmote()
+	if track then
+		local id = getAnimationId(track)
+		local displayText = "Current: " .. id .. " (" .. track.Animation.Name .. ")"
+		current.Text = displayText
+		editCurrentTrack.Text = displayText
+	else
+		current.Text = "Current: None"
+		editCurrentTrack.Text = "Current: None"
+	end
+end
+
+copy.MouseButton1Click:Connect(function()
+	local track = getCurrentEmote()
+	if track then
+		local id = getAnimationId(track)
+		textbox.Text = id
+		status.Text = "Status: Pasted " .. id .. " to textbox"
+	else
+		status.Text = "Status: No emote detected"
+	end
+end)
+
+copyToTxt1.MouseButton1Click:Connect(function()
+	local track = getCurrentEmote()
+	if track and editingSlotData then
+		local id = getAnimationId(track)
+		editBox1.Text = id
+		editingSlotData.triggerId = id
+	end
+end)
+
+copyToTxt2.MouseButton1Click:Connect(function()
+	local track = getCurrentEmote()
+	if track and editingSlotData then
+		local id = getAnimationId(track)
+		editBox2.Text = id
+		editingSlotData.playId = id
+	end
+end)
+
+local playing = false
+local requestedId
+local requestedTrack
+local requestedAnimation
+
+local function startMainPlayback()
+	local id = textbox.Text:match("%d+")
+	if not id then
+		status.Text = "Status: Invalid ID"
+		return
+	end
+
+	if requestedTrack then
+		requestedTrack:Stop(0.15)
+		requestedTrack = nil
+	end
+
+	if requestedAnimation then
+		requestedAnimation:Destroy()
+		requestedAnimation = nil
+	end
+
+	requestedId = id
+	playing = true
+	status.Text = "Status: Playing " .. id
+end
+
+local function stopMainPlayback()
+	playing = false
+	requestedId = nil
+
+	if requestedTrack then
+		requestedTrack:Stop(0.2)
+		requestedTrack = nil
+	end
+
+	if requestedAnimation then
+		requestedAnimation:Destroy()
+		requestedAnimation = nil
+	end
+
+	status.Text = "Status: Stopped"
+end
+
+play.MouseButton1Click:Connect(startMainPlayback)
+stop.MouseButton1Click:Connect(stopMainPlayback)
+
+UserInputService.InputBegan:Connect(function(input, gameProcessed)
+	if gameProcessed or UserInputService:GetFocusedTextBox() then
+		return
+	end
+
+	if input.UserInputType == Enum.UserInputType.Keyboard then
+		local pressedKey = input.KeyCode.Name:upper()
+
+		if mainKeybindBox.Text ~= "" and pressedKey == mainKeybindBox.Text then
+			if playing then
+				stopMainPlayback()
+			else
+				startMainPlayback()
+			end
+		end
+
+		for _, slot in ipairs(swapSlots) do
+			if slot.keybind ~= "" and pressedKey == slot.keybind then
+				setSlotEnabled(slot, not slot.enabled)
+			end
+		end
+	end
+end)
+
+-- ==========================================
+-- LOADER TAB (export / import menu settings as text)
+-- ==========================================
+loaderScrollFrame = create("ScrollingFrame", {
+	Size = UDim2.new(1, -16, 1, -58),
+	Position = UDim2.fromOffset(8, 8),
+	BackgroundColor3 = gray,
+	BorderSizePixel = 0,
+	ScrollBarThickness = 5,
+	ScrollBarImageColor3 = Color3.fromRGB(90, 90, 90),
+	ScrollingDirection = Enum.ScrollingDirection.Y,
+	CanvasSize = UDim2.new(0, 0, 0, 0),
+	AutomaticCanvasSize = Enum.AutomaticSize.Y,
+	Visible = false
+}, loaderPage)
+create("UICorner", { CornerRadius = UDim.new(0, 6) }, loaderScrollFrame)
+
+local codeBox = create("TextBox", {
+	Size = UDim2.new(1, -12, 0, 215),
+	Position = UDim2.fromOffset(6, 4),
+	AutomaticSize = Enum.AutomaticSize.Y,
+	BackgroundTransparency = 1,
+	Text = "",
+	PlaceholderText = "Paste code here and press 'Load code', or press 'Copy to clipboard code' to export your current menu...",
+	PlaceholderColor3 = Color3.fromRGB(150, 150, 150),
+	TextColor3 = white,
+	TextSize = 11,
+	Font = Enum.Font.Code,
+	TextWrapped = true,
+	MultiLine = true,
+	ClearTextOnFocus = false,
+	TextXAlignment = Enum.TextXAlignment.Left,
+	TextYAlignment = Enum.TextYAlignment.Top
+}, loaderScrollFrame)
+
+local COPY_CODE_TEXT = "Copy to clipboard code"
+local LOAD_CODE_TEXT = "Load code"
+
+local copyCodeBtn = create("TextButton", {
+	Size = UDim2.new(0.5, -12, 0, 34),
+	Position = UDim2.new(0, 8, 1, -42),
+	BackgroundColor3 = gray,
+	Text = COPY_CODE_TEXT,
+	TextColor3 = white,
+	TextSize = 11,
+	Font = Enum.Font.GothamBold
+}, loaderPage)
+create("UICorner", { CornerRadius = UDim.new(0, 6) }, copyCodeBtn)
+
+local loadCodeBtn = create("TextButton", {
+	Size = UDim2.new(0.5, -12, 0, 34),
+	Position = UDim2.new(0.5, 4, 1, -42),
+	BackgroundColor3 = green,
+	Text = LOAD_CODE_TEXT,
+	TextColor3 = white,
+	TextSize = 11,
+	Font = Enum.Font.GothamBold
+}, loaderPage)
+create("UICorner", { CornerRadius = UDim.new(0, 6) }, loadCodeBtn)
+
+local function flashButton(btn, message, color, baseText, baseColor)
+	btn.Text = message
+	btn.BackgroundColor3 = color
+	task.delay(1.2, function()
+		if btn and btn.Parent then
+			btn.Text = baseText
+			btn.BackgroundColor3 = baseColor
+		end
+	end)
+end
+
+local function boolText(b)
+	return b and "true" or "false"
+end
+
+local function generateCode()
+	local lines = {}
+	local function add(s) table.insert(lines, s) end
+
+	add("Main tab: {")
+	add("  Emote Id: " .. textbox.Text)
+	add("  Speed: " .. mainSpeedBox.Text)
+	add("  Keybind: " .. mainKeybindBox.Text)
+	add("  Playing: " .. boolText(playing))
+	add("}")
+	add("")
+
+	local names = {}
+	for _, slot in ipairs(swapSlots) do
+		table.insert(names, (slot.name:gsub("[{}%[%],\r\n]", "")))
+	end
+
+	add("Swap tab: {")
+	add("  Saves: [" .. table.concat(names, ", ") .. "]")
+	for i, slot in ipairs(swapSlots) do
+		add("  " .. names[i] .. " {")
+		add("    Emote Original: " .. (slot.triggerId or ""))
+		add("    Emote Replace: " .. (slot.playId or ""))
+		add("    Speed: " .. tostring(slot.speed or 1))
+		add("    Keybind: " .. (slot.keybind or ""))
+		add("    Playing: " .. boolText(slot.enabled))
+		add("  }")
+	end
+	add("}")
+
+	return table.concat(lines, "\n")
+end
+
+local function parseCode(code)
+	local main = nil
+	local slots = nil
+	local section = nil
+	local currentSlot = nil
+
+	for rawLine in (code .. "\n"):gmatch("(.-)\r?\n") do
+		local line = rawLine:match("^%s*(.-)%s*$")
+		local lower = line:lower()
+
+		if line ~= "" then
+			if lower:match("^main tab%s*:?%s*{$") then
+				section = "main"
+				main = main or {}
+			elseif lower:match("^swap tab%s*:?%s*{$") then
+				section = "swap"
+				slots = slots or {}
+			elseif line == "}" then
+				if currentSlot then
+					currentSlot = nil
+				else
+					section = nil
+				end
+			elseif section == "swap" and not currentSlot and line:match("{$") then
+				local name = line:match("^(.-)%s*:?%s*{$")
+				if not name or name == "" then
+					name = "Save Slot " .. (#slots + 1)
+				end
+				currentSlot = {
+					name = name,
+					triggerId = "",
+					playId = "",
+					enabled = false,
+					keybind = "",
+					speed = 1
+				}
+				table.insert(slots, currentSlot)
+			else
+				local key, value = line:match("^([^:]+):%s*(.*)$")
+				if key then
+					key = (key:lower():gsub("%s+", ""))
+					value = value:match("^%s*(.-)%s*$") or ""
+
+					if section == "main" and not currentSlot then
+						if key == "emoteid" then
+							main.id = value:match("%d+") or ""
+						elseif key == "speed" then
+							main.speed = parseSpeed(value, 1)
+						elseif key == "keybind" then
+							main.keybind = value:gsub("%s+", ""):sub(1, 1):upper()
+						elseif key == "playing" then
+							main.playing = (value:lower() == "true")
+						end
+					elseif section == "swap" and currentSlot then
+						if key == "emoteoriginal" then
+							local stateName = value:match("^[Ss]tate%s*:%s*(.+)$")
+							if stateName then
+								currentSlot.triggerId = "State:" .. stateName
+							else
+								currentSlot.triggerId = value:match("%d+") or ""
+							end
+						elseif key == "emotereplace" then
+							currentSlot.playId = value:match("%d+") or ""
+						elseif key == "speed" then
+							currentSlot.speed = parseSpeed(value, 1)
+						elseif key == "keybind" then
+							currentSlot.keybind = value:gsub("%s+", ""):sub(1, 1):upper()
+						elseif key == "playing" then
+							currentSlot.enabled = (value:lower() == "true")
+						end
+					end
+				end
+			end
+		end
+	end
+
+	return main, slots
+end
+
+local function applyCode(code)
+	local main, slots = parseCode(code)
+	if not main and not slots then
+		return false
+	end
+
+	if main then
+		textbox.Text = main.id or ""
+		mainKeybindBox.Text = main.keybind or ""
+		mainSpeedBox.Text = tostring(main.speed or 1)
+		if main.playing then
+			startMainPlayback()
+		else
+			stopMainPlayback()
+		end
+	end
+
+	if slots then
+		stopSwapTrack(0.1)
+		editingSlotData = nil
+		pendingDeleteSlotData = nil
+		deleteConfirmOverlay.Visible = false
+		swapEditView.Visible = false
+		swapListView.Visible = true
+
+		table.clear(swapSlots)
+		for _, slot in ipairs(slots) do
+			table.insert(swapSlots, slot)
+		end
+		rebuildSlotsUI()
+	end
+
+	updateScrollVisibilities()
+	saveData()
+	return true
+end
+
+copyCodeBtn.MouseButton1Click:Connect(function()
+	local code = generateCode()
+	codeBox.Text = code
+
+	local clipFn = (type(setclipboard) == "function" and setclipboard) or (type(toclipboard) == "function" and toclipboard)
+	if clipFn then
+		local ok = pcall(clipFn, code)
+		if ok then
+			flashButton(copyCodeBtn, "Copied!", green, COPY_CODE_TEXT, gray)
+			return
+		end
+	end
+	flashButton(copyCodeBtn, "Code in box (no clipboard)", activeTabColor, COPY_CODE_TEXT, gray)
+end)
+
+loadCodeBtn.MouseButton1Click:Connect(function()
+	local ok, result = pcall(applyCode, codeBox.Text)
+	if ok and result then
+		flashButton(loadCodeBtn, "Loaded!", Color3.fromRGB(45, 140, 65), LOAD_CODE_TEXT, green)
+	else
+		flashButton(loadCodeBtn, "Invalid code", red, LOAD_CODE_TEXT, green)
+	end
+end)
+
+-- ==========================================
+-- STATE LOGIC
+-- ==========================================
+-- Idle : standing still on the ground
+-- Walk : moving on the ground. Cancels while jumping/falling, or when another
+--        animation (anything except the walk replacement itself) is playing
+-- Jump : in the air AND still rising (jumping, or jumping + walking).
+--        Cancels once not airborne or once momentum pulls down
+-- Fall : in free fall with downward momentum (falling, or falling + walking).
+--        Cancels as soon as not falling
+-- Climb / Swim : matching humanoid state
+local function checkStateCondition(stateStr, hum, otherAnimTrack)
+	if not hum then return false end
+	local stateName = stateStr:match("^State:(.+)$")
+	if not stateName then return false end
+	stateName = stateName:lower()
+
+	local humanoidState = hum:GetState()
+	local moveMag = hum.MoveDirection.Magnitude
+
+	local root = hum.RootPart
+	local velY = root and root.AssemblyLinearVelocity.Y or 0
+
+	local airborne = (humanoidState == Enum.HumanoidStateType.Jumping)
+		or (humanoidState == Enum.HumanoidStateType.Freefall)
+
+	-- rising = jump, momentum pulling down = fall
+	local rising = airborne and (velY > 0.5 or (humanoidState == Enum.HumanoidStateType.Jumping and velY > -0.5))
+	local falling = (humanoidState == Enum.HumanoidStateType.Freefall) and not rising
+
+	if stateName == "idle" then
+		return moveMag < 0.1 and not airborne
+	elseif stateName == "walk" then
+		local grounded = (humanoidState == Enum.HumanoidStateType.Running)
+			or (humanoidState == Enum.HumanoidStateType.RunningNoPhysics)
+		return moveMag > 0.1 and grounded and not airborne and otherAnimTrack == nil
+	elseif stateName == "jump" then
+		return rising
+	elseif stateName == "fall" then
+		return falling
+	elseif stateName == "climb" then
+		return humanoidState == Enum.HumanoidStateType.Climbing
+	elseif stateName == "swim" then
+		return humanoidState == Enum.HumanoidStateType.Swimming
+	end
+	return false
+end
+
+RunService.Heartbeat:Connect(function()
+	updateLogger()
+
+	if not animator or not humanoid then return end
+
+	if playing then
+		if not requestedTrack or not requestedTrack.IsPlaying then
+			local animation = Instance.new("Animation")
+			animation.AnimationId = "rbxassetid://" .. requestedId
+
+			local success, track = pcall(function()
+				return animator:LoadAnimation(animation)
+			end)
+
+			if success and track then
+				requestedTrack = track
+				requestedAnimation = animation
+				track.Priority = Enum.AnimationPriority.Action4
+				track.Looped = true
+				track:Play(0.2, 1, parseSpeed(mainSpeedBox.Text, 1))
+			else
+				animation:Destroy()
+				playing = false
+				status.Text = "Status: Failed to load"
+			end
+		end
+	end
+
+	if playing and requestedTrack and requestedTrack.IsPlaying then
+		local wanted = parseSpeed(mainSpeedBox.Text, 1)
+		if requestedTrack.Speed ~= wanted then
+			requestedTrack:AdjustSpeed(wanted)
+		end
+	end
+
+	local currentTrack = getCurrentEmote()
+	local currentId = currentTrack and getAnimationId(currentTrack) or nil
+
+	local matchedSlot = nil
+	for _, slot in ipairs(swapSlots) do
+		if slot.enabled and slot.triggerId ~= "" and slot.playId ~= "" then
+			local isState = slot.triggerId:match("^State:")
+			if isState then
+				if checkStateCondition(slot.triggerId, humanoid, currentTrack) then
+					matchedSlot = slot
+					break
+				end
+			elseif currentId and currentId == slot.triggerId then
+				matchedSlot = slot
+				break
+			end
+		end
+	end
+
+	if matchedSlot then
+		local blendTime = 0.22
+		local isStateSlot = matchedSlot.triggerId:match("^State:") ~= nil
+
+		if isStateSlot then
+			-- State slots never touch other tracks; release any track an emote slot dimmed earlier
+			if activeSwapTriggerTrack then
+				if activeSwapTriggerTrack.IsPlaying then
+					activeSwapTriggerTrack:AdjustWeight(1, blendTime)
+				end
+				activeSwapTriggerTrack = nil
+			end
+		else
+			local triggerTrack = currentTrack
+
+			if triggerTrack and activeSwapTriggerTrack ~= triggerTrack then
+				if activeSwapTriggerTrack and activeSwapTriggerTrack.IsPlaying then
+					activeSwapTriggerTrack:AdjustWeight(1, blendTime)
+				end
+				activeSwapTriggerTrack = triggerTrack
+			end
+
+			if triggerTrack and triggerTrack.WeightTarget > 0.001 then
+				triggerTrack:AdjustWeight(0.001, blendTime)
+			end
+		end
+
+		if activeSwapPlayId ~= matchedSlot.playId or not activeSwapTrack or not activeSwapTrack.IsPlaying then
+			if activeSwapTrack and activeSwapTrack.IsPlaying then
+				activeSwapTrack:Stop(blendTime)
+			end
+
+			local track, anim = getOrLoadSwapTrack(matchedSlot.playId)
+			if track then
+				activeSwapTrack = track
+				activeSwapAnimation = anim
+				activeSwapPlayId = matchedSlot.playId
+				track.Priority = Enum.AnimationPriority.Action4
+				track.Looped = true
+				track:Play(blendTime, 1, matchedSlot.speed or 1)
+			end
+		end
+
+		if activeSwapTrack and activeSwapTrack.IsPlaying then
+			local wanted = matchedSlot.speed or 1
+			if activeSwapTrack.Speed ~= wanted then
+				activeSwapTrack:AdjustSpeed(wanted)
+			end
+		end
+	else
+		if activeSwapTrack or activeSwapTriggerTrack then
+			stopSwapTrack(0.22)
+		end
+	end
+end)
