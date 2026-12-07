@@ -1,0 +1,129 @@
+Main tab: {
+  Emote Id: 12509505723
+  Speed: 0.8
+  Keybind: 
+  Playing: true
+}
+
+Swap tab: {
+  Saves: [Hit 1, Hit 2, Hit 3, Ult, Ult 1, Ult 3, Ult 4, Ult 2, M1, M2, M3, M3 Pre, Downslam, M3 finish, M4, Wall, Dash F]
+  Hit 1 {
+    Emote Original: 13532562418
+    Emote Replace: 10469493270
+    Speed: 1.3
+    Keybind: 
+    Playing: true
+  }
+  Hit 2 {
+    Emote Original: 13532600125
+    Emote Replace: 10469630950
+    Speed: 0.7
+    Keybind: 
+    Playing: true
+  }
+  Hit 3 {
+    Emote Original: 13532604085
+    Emote Replace: 10469639222
+    Speed: 1
+    Keybind: 
+    Playing: true
+  }
+  Ult {
+    Emote Original: 12342141464
+    Emote Replace: 13499771836
+    Speed: 0.4
+    Keybind: 
+    Playing: true
+  }
+  Ult 1 {
+    Emote Original: 12460977270
+    Emote Replace: 10466974800
+    Speed: 3
+    Keybind: 
+    Playing: true
+  }
+  Ult 3 {
+    Emote Original: 14057231976
+    Emote Replace: 12509505723
+    Speed: 0.47
+    Keybind: 
+    Playing: true
+  }
+  Ult 4 {
+    Emote Original: 13630786846
+    Emote Replace: 10479335397
+    Speed: 0.5
+    Keybind: 
+    Playing: true
+  }
+  Ult 2 {
+    Emote Original: 
+    Emote Replace: 13927612951
+    Speed: 4
+    Keybind: 
+    Playing: true
+  }
+  M1 {
+    Emote Original: 12273188754
+    Emote Replace: 12273188754
+    Speed: 5
+    Keybind: 
+    Playing: true
+  }
+  M2 {
+    Emote Original: 12296113986
+    Emote Replace: 14048285180
+    Speed: 1
+    Keybind: 
+    Playing: true
+  }
+  M3 {
+    Emote Original: 12309835105
+    Emote Replace: 14004235777
+    Speed: 1
+    Keybind: 
+    Playing: true
+  }
+  M3 Pre {
+    Emote Original: 12307656616
+    Emote Replace: 14136436157
+    Speed: 1.6
+    Keybind: 
+    Playing: true
+  }
+  Downslam {
+    Emote Original: 10470104242
+    Emote Replace: 14136436157
+    Speed: 1
+    Keybind: 
+    Playing: true
+  }
+  M3 finish {
+    Emote Original: 12447247483
+    Emote Replace: 14349470649
+    Speed: 2.5
+    Keybind: 
+    Playing: true
+  }
+  M4 {
+    Emote Original: 12351854556
+    Emote Replace: 15311685628
+    Speed: 1
+    Keybind: 
+    Playing: true
+  }
+  Wall {
+    Emote Original: 16310343179
+    Emote Replace: 15943915877
+    Speed: 1
+    Keybind: 
+    Playing: true
+  }
+  Dash F {
+    Emote Original: 10479335397
+    Emote Replace: 14046756619
+    Speed: 1
+    Keybind: 
+    Playing: true
+  }
+}
