@@ -1,5 +1,5 @@
--- Animation Logger, Player & Swapper (You can also import animation)
--- Just figure it out
+-- Animation Custom+ 
+-- You can import or export Animation packs
 
 local Players = game:GetService("Players")
 local TweenService = game:GetService("TweenService")
@@ -1733,8 +1733,9 @@ end)
 -- STATE LOGIC
 -- ==========================================
 -- Idle : standing still on the ground
--- Walk : moving on the ground. Cancels while jumping/falling, or when another
---        animation (anything except the walk replacement itself) is playing
+-- Walk : moving on the ground. Cancels while jumping/falling
+-- ALL presets also cancel when another animation (anything except the
+--        replaced default animation / our own replacement) is playing
 -- Jump : in the air AND still rising (jumping, or jumping + walking).
 --        Cancels once not airborne or once momentum pulls down
 -- Fall : in free fall with downward momentum (falling, or falling + walking).
@@ -1745,6 +1746,12 @@ local function checkStateCondition(stateStr, hum, otherAnimTrack)
 	local stateName = stateStr:match("^State:(.+)$")
 	if not stateName then return false end
 	stateName = stateName:lower()
+
+	-- Every preset: if any other animation is playing (anything except the
+	-- default animations being replaced and our own swap track), don't play
+	if otherAnimTrack ~= nil then
+		return false
+	end
 
 	local humanoidState = hum:GetState()
 	local moveMag = hum.MoveDirection.Magnitude
@@ -1764,7 +1771,7 @@ local function checkStateCondition(stateStr, hum, otherAnimTrack)
 	elseif stateName == "walk" then
 		local grounded = (humanoidState == Enum.HumanoidStateType.Running)
 			or (humanoidState == Enum.HumanoidStateType.RunningNoPhysics)
-		return moveMag > 0.1 and grounded and not airborne and otherAnimTrack == nil
+		return moveMag > 0.1 and grounded and not airborne
 	elseif stateName == "jump" then
 		return rising
 	elseif stateName == "fall" then
