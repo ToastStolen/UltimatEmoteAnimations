@@ -1,0 +1,242 @@
+-- EmoteAim (LocalScript) - put in StarterPlayer > StarterPlayerScripts
+
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
+
+local player = Players.LocalPlayer
+local AIM_TIME = 0.75
+
+---------------- GUI ----------------
+local gui = Instance.new("ScreenGui")
+gui.Name = "EmoteAim"
+gui.ResetOnSpawn = false
+gui.Parent = player:WaitForChild("PlayerGui")
+
+local function make(class, props, parent)
+	local obj = Instance.new(class)
+	for key, value in pairs(props) do
+		obj[key] = value
+	end
+	if obj:IsA("GuiObject") then
+		obj.BorderSizePixel = 0
+		Instance.new("UICorner", obj).CornerRadius = UDim.new(0, 8)
+	end
+	obj.Parent = parent
+	return obj
+end
+
+local function style(props)
+	props.BackgroundColor3 = props.BackgroundColor3 or Color3.fromRGB(45, 45, 55)
+	props.TextColor3 = Color3.new(1, 1, 1)
+	props.Font = Enum.Font.GothamBold
+	props.TextSize = 14
+	return props
+end
+
+local openButton = make("TextButton", style({
+	Size = UDim2.fromOffset(44, 44),
+	Position = UDim2.fromOffset(20, 120),
+	Text = "EA",
+}), gui)
+
+local menu = make("Frame", {
+	Size = UDim2.fromOffset(220, 100),
+	BackgroundColor3 = Color3.fromRGB(25, 25, 30),
+	Visible = false,
+}, gui)
+
+local textBox = make("TextBox", style({
+	Size = UDim2.new(1, -20, 0, 34),
+	Position = UDim2.fromOffset(10, 10),
+	PlaceholderText = "insert emote id",
+	Text = "",
+	ClearTextOnFocus = false,
+}), menu)
+
+local copyButton = make("TextButton", style({
+	Size = UDim2.new(1, -20, 0, 34),
+	Position = UDim2.fromOffset(10, 54),
+	Text = "Copy to textbox",
+	BackgroundColor3 = Color3.fromRGB(0, 120, 215),
+}), menu)
+
+local function placeMenu()
+	local p = openButton.Position
+	menu.Position = UDim2.new(p.X.Scale, p.X.Offset, p.Y.Scale, p.Y.Offset + 50)
+end
+
+---------------- Drag + open ----------------
+local dragInput, dragStart, startPos
+local moved = false
+
+openButton.InputBegan:Connect(function(input)
+	if input.UserInputType == Enum.UserInputType.MouseButton1
+		or input.UserInputType == Enum.UserInputType.Touch then
+		dragInput, dragStart, startPos = input, input.Position, openButton.Position
+		moved = false
+	end
+end)
+
+UserInputService.InputChanged:Connect(function(input)
+	if not dragInput then return end
+	local isMouse = dragInput.UserInputType == Enum.UserInputType.MouseButton1
+		and input.UserInputType == Enum.UserInputType.MouseMovement
+	if not (isMouse or input == dragInput) then return end
+
+	local delta = input.Position - dragStart
+	if delta.Magnitude > 6 then moved = true end
+	if moved then
+		openButton.Position = UDim2.new(
+			startPos.X.Scale, startPos.X.Offset + delta.X,
+			startPos.Y.Scale, startPos.Y.Offset + delta.Y)
+		placeMenu()
+	end
+end)
+
+UserInputService.InputEnded:Connect(function(input)
+	if not dragInput then return end
+	if input == dragInput or input.UserInputType == Enum.UserInputType.MouseButton1 then
+		dragInput = nil
+	end
+end)
+
+openButton.Activated:Connect(function()
+	if moved then
+		moved = false
+		return
+	end
+	placeMenu()
+	menu.Visible = not menu.Visible
+end)
+
+---------------- Aim ----------------
+local lockUntil = 0
+local target, lockedHumanoid, oldAutoRotate
+
+local function getNearest(myRoot)
+	local best, bestDist = nil, math.huge
+	for _, other in ipairs(Players:GetPlayers()) do
+		local char = other ~= player and other.Character
+		local hum = char and char:FindFirstChildOfClass("Humanoid")
+		local root = char and char:FindFirstChild("HumanoidRootPart")
+		if hum and root and hum.Health > 0 then
+			local dist = (root.Position - myRoot.Position).Magnitude
+			if dist < bestDist then
+				best, bestDist = root, dist
+			end
+		end
+	end
+	return best
+end
+
+local function stopAim()
+	if lockedHumanoid then
+		lockedHumanoid.AutoRotate = oldAutoRotate
+		lockedHumanoid = nil
+	end
+	target = nil
+	lockUntil = 0
+end
+
+local function startAim()
+	local char = player.Character
+	local hum = char and char:FindFirstChildOfClass("Humanoid")
+	local root = char and char:FindFirstChild("HumanoidRootPart")
+	if not (hum and root) then return end
+
+	stopAim()
+	target = getNearest(root)
+	if not target then return end
+
+	lockedHumanoid, oldAutoRotate = hum, hum.AutoRotate
+	hum.AutoRotate = false
+	lockUntil = os.clock() + AIM_TIME
+end
+
+RunService:BindToRenderStep("EmoteAim", Enum.RenderPriority.Camera.Value + 1, function()
+	if not target then return end
+
+	local char = player.Character
+	local root = char and char:FindFirstChild("HumanoidRootPart")
+	if os.clock() >= lockUntil or not root or not target.Parent then
+		stopAim()
+		return
+	end
+
+	local offset = target.Position - root.Position
+	local flat = Vector3.new(offset.X, 0, offset.Z)
+	if flat.Magnitude < 0.05 then return end
+	flat = flat.Unit
+
+	-- turn character (left/right only)
+	root.CFrame = CFrame.lookAt(root.Position, root.Position + flat)
+
+	-- turn camera left/right, keep the player's own up/down angle
+	local camera = workspace.CurrentCamera
+	local focus = camera.Focus.Position
+	local distance = (camera.CFrame.Position - focus).Magnitude
+	local pitch = math.asin(math.clamp(camera.CFrame.LookVector.Y, -1, 1))
+	local look = flat * math.cos(pitch) + Vector3.new(0, math.sin(pitch), 0)
+	camera.CFrame = CFrame.lookAt(focus - look * distance, focus)
+end)
+
+---------------- Animation tracking ----------------
+local MOVEMENT = {
+	idle = true, walk = true, run = true, jump = true, fall = true,
+	climb = true, sit = true, swim = true, swimidle = true,
+	toolnone = true, toolslash = true, toollunge = true, mood = true,
+}
+
+local lastEmoteId
+
+local function getId(text)
+	return string.match(text or "", "%d+")
+end
+
+local function isMovement(char, id)
+	local animate = char:FindFirstChild("Animate")
+	if not animate then return false end
+	for _, folder in ipairs(animate:GetChildren()) do
+		if MOVEMENT[folder.Name] then
+			for _, anim in ipairs(folder:GetChildren()) do
+				if anim:IsA("Animation") and getId(anim.AnimationId) == id then
+					return true
+				end
+			end
+		end
+	end
+	return false
+end
+
+local function onCharacter(char)
+	stopAim()
+	local hum = char:WaitForChild("Humanoid")
+	local animator = hum:WaitForChild("Animator")
+
+	animator.AnimationPlayed:Connect(function(track)
+		local id = track.Animation and getId(track.Animation.AnimationId)
+		if not id or isMovement(char, id) then return end
+
+		lastEmoteId = id
+		if id == getId(textBox.Text) then
+			startAim()
+		end
+	end)
+end
+
+copyButton.Activated:Connect(function()
+	if lastEmoteId then
+		textBox.Text = lastEmoteId
+	else
+		copyButton.Text = "Play an emote first"
+		task.delay(1.5, function()
+			copyButton.Text = "Copy to textbox"
+		end)
+	end
+end)
+
+player.CharacterAdded:Connect(onCharacter)
+if player.Character then
+	task.spawn(onCharacter, player.Character)
+end
